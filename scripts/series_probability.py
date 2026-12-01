@@ -36,7 +36,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 from data_io import key, load_maps, load_rankings  # noqa: E402
 from map_preference_features import preference  # noqa: E402
-from features import avoidance, build_training_features, predict_features  # noqa: E402
+from features import avoidance, build_training_features, predict_features, prediction_cutoff  # noqa: E402
 from rating_features import (RATING_PROVIDERS, TIER_DIV, TIER_SLOPE, TIER_WIDTH,  # noqa: E402
                              build_tiers, tier_features)
 from history_weights import GLOBAL_RECENT_MAPS, RECENT_MAPS, series_weights  # noqa: E402
@@ -159,8 +159,7 @@ def predict_pair(team_a, team_b, as_of, pool=POOL, use_rule_veto=True, detail=Fa
     known = current["names"]
     if a not in known or b not in known:
         raise ValueError(f"队伍不在数据中: {[x for x in (a, b) if x not in known]}")
-    if as_of <= current["trained_through"]:
-        raise ValueError(f"日期须晚于训练截止日 {current['trained_through']}")
+    feature_as_of = prediction_cutoff(rows)
 
     tiers, fallback = build_tiers(rankings, medians, tier_width, tier_slope)
     if engine not in ("tier", "points"):
@@ -172,7 +171,7 @@ def predict_pair(team_a, team_b, as_of, pool=POOL, use_rule_veto=True, detail=Fa
     map_p = {}
     missing = []
     for m in pool:
-        x, avoid, A, B = predict_features(current, a, b, m, as_of)
+        x, avoid, A, B = predict_features(current, a, b, m, feature_as_of)
         rank_values = ratings(dict(a=a, b=b)) if ratings else None
         z = float(strength_row(x, rank_values) @ np.array(w) - c * avoid)
         raw = expit(z)
@@ -219,7 +218,7 @@ def predict_pair(team_a, team_b, as_of, pool=POOL, use_rule_veto=True, detail=Fa
         from predict_bp import enumerate_paths, summarize_paths, validate_config
         cfg = _json.loads(CONFIG.read_text(encoding="utf-8"))
         validate_config(cfg)
-        profiles = build_profiles(a, b, as_of, current, rows, pool)
+        profiles = build_profiles(a, b, feature_as_of, current, rows, pool)
         rule = dict(cfg=cfg, profiles=profiles)
 
     for fmt in all_fmts:
@@ -247,8 +246,8 @@ def predict_pair(team_a, team_b, as_of, pool=POOL, use_rule_veto=True, detail=Fa
 
     if detail:
         result["map_features"] = {m: dict(
-            x4=[float(v) for v in predict_features(current, a, b, m, as_of)[0]],
-            avoidance=float(predict_features(current, a, b, m, as_of)[1])) for m in pool}
+            x4=[float(v) for v in predict_features(current, a, b, m, feature_as_of)[0]],
+            avoidance=float(predict_features(current, a, b, m, feature_as_of)[1])) for m in pool}
     return result
 
 
@@ -256,7 +255,7 @@ def main() -> None:
     ap = argparse.ArgumentParser(description="任意两队的 BO1/BO3/BO5 胜率（地图感知）")
     ap.add_argument("team_a")
     ap.add_argument("team_b")
-    ap.add_argument("--date", default="2026-11-18")
+    ap.add_argument("--date", default="2026-11-18", help="报告日期标记；预测始终使用全部已加载数据")
     ap.add_argument("--engine", choices=["tier", "points"], default="tier",
                     help="tier=两榜均分档（默认）；points=两榜均取 log1p 分差")
     ap.add_argument("--tier-width", type=float, default=TIER_WIDTH)
@@ -275,7 +274,7 @@ def main() -> None:
         return
     A, B = r["team_a"], r["team_b"]
     sm = r["strength_model"]
-    print(f"\n{A} vs {B}   as of {r['as_of']}   引擎={sm['engine']}")
+    print(f"\n{A} vs {B}   报告日期={r['as_of']}   引擎={sm['engine']}")
     print(f"强度模型: hltv={sm['weights']['hltv']:+.4f}  valve={sm['weights']['valve']:+.4f}  "
           f"margin={sm['weights']['margin']:+.4f}  c={sm['avoidance_c']:.3f}")
     if sm.get("tier") is not None:

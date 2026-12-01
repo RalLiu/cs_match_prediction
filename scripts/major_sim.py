@@ -21,7 +21,7 @@
     3 个 1-3、2 个 0-3。所以 3-0 与 0-3 各只有 2 个正确答案，10 格的理论上限因此很低。
 
 本脚本：
-  可选 --all-bo3：单阶段时当前阶段全 BO3；整届时仅 Stage 3 全 BO3。
+  Stage 3 默认全部 BO3；其他单阶段可用 --all-bo3 强制全 BO3。
   1) 复用项目现有的逐图胜率 + 规则 veto 引擎算两两 BO1/BO3 胜率，按上述规则跑蒙特卡洛，
      给出每队 3-0 / 3-1 / 3-2 / 0-3 概率与晋级概率；
   2) 在模拟出的**联合分布**上直接求解"使 P(答对 ≥ K 个) 最大"的 10 个格子，
@@ -49,7 +49,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 
 from data_io import key, load_maps, load_rankings  # noqa: E402
-from features import build_training_features, predict_features  # noqa: E402
+from features import build_training_features, predict_features, prediction_cutoff  # noqa: E402
 from predict_bp import enumerate_paths, summarize_paths  # noqa: E402
 from series_probability import (RAIL, STRENGTH_VERSION, TIER_SLOPE, TIER_WIDTH, build_profiles,  # noqa: E402
                                 build_tiers, fit_strength, strength_row, tier_features)
@@ -151,8 +151,7 @@ class Pairwise:
                                                        engine=engine, tier_width=tier_width,
                                                        tier_slope=tier_slope)
         self.model.update(names=self.names, trained_through=self.rows[-1]["date"])
-        if as_of <= self.model["trained_through"]:
-            raise ValueError(f"日期须晚于训练截止日 {self.model['trained_through']}")
+        self.feature_as_of = prediction_cutoff(self.rows)
         self.tiers, self.fallback = build_tiers(self.rankings, self.medians, tier_width, tier_slope)
         if engine not in ("tier", "points"):
             raise ValueError("engine 必须为 tier 或 points")
@@ -209,7 +208,7 @@ class Pairwise:
         rank_values = self.ratings(dict(a=a, b=b)) if self.ratings else None
         out = {}
         for m in self.pool:
-            x, av, _, _ = predict_features(self.model, a, b, m, self.as_of)
+            x, av, _, _ = predict_features(self.model, a, b, m, self.feature_as_of)
             z = float(strength_row(x, rank_values) @ np.array(self.w) - self.c * av)
             raw = expit(z)
             out[m] = float(min(max(raw, self.rail), 1 - self.rail)) if self.rail else float(raw)
@@ -223,7 +222,7 @@ class Pairwise:
         missing = [f for f in formats if f not in res]
         if missing:
             mp = self.map_probs(a, b)
-            profiles = build_profiles(a, b, self.as_of, self.model, self.rows, self.pool)
+            profiles = build_profiles(a, b, self.feature_as_of, self.model, self.rows, self.pool)
             for fmt in missing:
                 summary = summarize_paths(enumerate_paths(fmt, profiles, mp, self.cfg), mp, 1)
                 res[fmt] = float(summary["p_a"])
@@ -647,7 +646,7 @@ def stage_report(pw: Pairwise, teams: list[str], sim: dict, pick: PickEm, search
           "| 阶段 | Stage 1/2/3 各 16 队瑞士轮、五轮；三胜晋级、三负淘汰 |",
           "| 配对 | 同战绩对同战绩；第 1 轮固定 1v9…8v16；第 2/3 轮组内「最高种子 vs 最低的未交手种子」；"
           "第 4/5 轮按 15 行优先级表取第一条不重赛的行 |",
-          ("| 赛制 | **全部 BO3（--all-bo3）** |" if sim.get("all_bo3", False)
+          ("| 赛制 | **全部 BO3** |" if sim.get("all_bo3", False)
            else "| 赛制 | **晋级战与淘汰战 BO3，其余全部 BO1** |"),
           "| 阶段内种子 |（战绩，Difficulty，初始种子）；Difficulty = 已交手对手（胜−负）之和 |",
           "| 阶段 2/3 种子 | 直邀 8 队 = 1-8 号（赛前 VRS 序）；上一阶段晋级 8 队 = 9-16 号（上一阶段最终种子序） |",
@@ -675,7 +674,7 @@ def stage_report(pw: Pairwise, teams: list[str], sim: dict, pick: PickEm, search
         start = L.index("### 1.1 哪些场是 BO1、哪些是 BO3")
         end = next(i for i in range(start, len(L)) if L[i].startswith("由规则推出的结构事实"))
         L[start:end] = ["### 1.1 全 BO3 模式", "",
-                        "本阶段启用 `--all-bo3`：全部五轮均使用 BO3 胜率，共 0 场 BO1 + 33 场 BO3。",
+                        "本阶段采用全 BO3：全部五轮均使用 BO3 胜率，共 0 场 BO1 + 33 场 BO3。",
                         "BO3 胜率由逐图概率与 BO3 veto 协议计算；配对和晋级淘汰规则保持不变。", ""]
 
     L += ["## 2. 每队最终战绩概率", "",
@@ -929,7 +928,7 @@ def run_playoffs(ids: np.ndarray, sim: dict, M3: np.ndarray, seed: int) -> dict:
 
 
 def run_major(pw: Pairwise, paths: list[Path], sims: int, seed: int,
-              thresholds: list[int], out_dir: Path, stage3_all_bo3: bool = False) -> dict:
+              thresholds: list[int], out_dir: Path) -> dict:
     displays = [read_seeds(p) for p in paths]
     stages = [_stage_teams(pw, d) for d in displays]
     universe = list(dict.fromkeys(t for st in stages for t in st))
@@ -952,7 +951,7 @@ def run_major(pw: Pairwise, paths: list[Path], sims: int, seed: int,
             else:
                 ids = np.tile(invited, (sims, 1))
         print(f"[模拟] Stage {k}：{sims:,} 次…", flush=True)
-        all_bo3 = stage3_all_bo3 and k == 3
+        all_bo3 = k == 3
         sim = simulate(ids, M1, M3, seed=seed + k, all_bo3=all_bo3)
         structure = check_structure(sim["code"])
         expected = (0.0, 33.0) if all_bo3 else (20.0, 13.0)
@@ -1032,7 +1031,7 @@ def major_report(pw: Pairwise, res: dict, sims: int, seed: int, thresholds: list
           "- 阶段间在模拟里是独立的（没有把上一阶段的状态带进下一阶段），"
           "这与「每阶段重新按种子表配对阵」的官方做法一致。", ""]
     L += ["", "Stage 3 瑞士轮赛制：" + (
-        "全 BO3（--all-bo3）" if res["sims"][2].get("all_bo3", False)
+        "全 BO3" if res["sims"][2].get("all_bo3", False)
         else "晋级战与淘汰战 BO3，其余 BO1"), ""]
     md = "\n".join(L) + "\n"
     payload = dict(sims=sims, seed=seed, engine=pw.engine, rail=pw.rail,
@@ -1067,9 +1066,9 @@ def main() -> None:
     ap.add_argument("--init", action="store_true", help="写出新加坡 2026 的三张种子表模板")
     ap.add_argument("--sims", type=int, default=120000, help="蒙特卡洛次数，默认 120000")
     ap.add_argument("--all-bo3", action="store_true",
-                    help="全 BO3：--stage 时作用于当前阶段；--major 时仅作用于 Stage 3")
+                    help="单阶段强制全 BO3；stage3.txt 和整届第三阶段默认全 BO3")
     ap.add_argument("--threshold", default="5", help="通过线（答对几个算过），默认 5，即十中五")
-    ap.add_argument("--as-of", default="2026-11-24", help="预测日期，默认 2026-11-24（Major 开赛日）")
+    ap.add_argument("--as-of", default="2026-11-24", help="报告日期标记，默认 2026-11-24；不限制数据日期")
     ap.add_argument("--engine", choices=["tier", "points"], default="tier",
                     help="tier=两榜均分档；points=两榜均取 log1p 分差")
     ap.add_argument("--rail", type=float, default=RAIL, help=f"对称概率护栏，默认 {RAIL}")
@@ -1089,8 +1088,7 @@ def main() -> None:
         pw = Pairwise(args.as_of, engine=args.engine, rail=args.rail)
         if args.major:
             out_dir = args.out or (ROOT / "reports/major/singapore2026")
-            res = run_major(pw, list(args.major), args.sims, args.seed, thresholds, out_dir,
-                            stage3_all_bo3=args.all_bo3)
+            res = run_major(pw, list(args.major), args.sims, args.seed, thresholds, out_dir)
             for k, sim in enumerate(res["sims"], start=1):
                 if len(res["stages"][k - 1]) < N_TEAMS:
                     print(f"[Stage {k}] 种子表只写了 {len(res['stages'][k - 1])} 支直邀，"
@@ -1108,7 +1106,8 @@ def main() -> None:
             return
         out_dir = args.out or (ROOT / "reports/major" / args.stage.stem)
         payload = run_stage(pw, read_seeds(args.stage), args.sims, args.seed, thresholds,
-                            out_dir, f"种子表：{args.stage.as_posix()}", all_bo3=args.all_bo3)
+                            out_dir, f"种子表：{args.stage.as_posix()}",
+                            all_bo3=args.all_bo3 or bool(re.fullmatch(r"stage[_-]?3", args.stage.stem, re.I)))
     except (ValueError, AssertionError) as exc:
         ap.error(str(exc))
     print(json.dumps({f"≥{k}": payload["solutions"][str(k)]["probability"] for k in thresholds},

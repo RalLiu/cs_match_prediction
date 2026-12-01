@@ -70,7 +70,7 @@ scripts/
 
 原文档记录的数据基线为 70 份比赛 CSV、6,045 原始行、4,105 合并地图观测、324 支队伍，日期为 2026-06-23 至 2026-11-17；HLTV / Valve 快照分别覆盖 248 / 345 支队伍。这些是该批数据的记录，不是固定的运行要求。
 
-预测日期须晚于比赛训练截止日。比赛预测和 Major 默认日期分别由 `--date`、`--as-of` 控制，更新数据后需同步检查。
+正式预测不再限制报告日期必须晚于训练截止日或积分快照。`--date` / `--as-of` 仅用于输出标记；特征与 BP 统一使用全部已加载赛果，内部截止点为最新赛果次日。过去日期不表示历史回测，历史评估仍保留时间顺序与防泄漏检查。
 
 ## 3. 逐图胜率模型
 
@@ -218,7 +218,7 @@ BO5 = 10p³(1−p)² + 5p⁴(1−p) + p⁵
 | 5 | 2-2：3 场 | BO3 |
 | 总计 | 33 场 | 20 BO1 + 13 BO3 |
 
-赛制判据为任一方已有 2 胜或 2 负则使用 BO3；其余使用 BO1。`--all-bo3` 覆盖后，全部 33 场使用 BO3 胜率。
+上述混合赛制适用于 Stage 1/2：任一方已有 2 胜或 2 负则使用 BO3，其余 BO1。**Stage 3 默认全部 33 场使用 BO3 胜率。** 单阶段通过文件名 `stage3.txt` / `stage_3.txt` / `stage-3.txt` 自动识别；自定义文件名可用 `--all-bo3` 指定。整届模式固定将第三阶段设为全 BO3。
 
 每次完整模拟的战绩数量恒为 `3-0:2、3-1:3、3-2:3、2-3:3、1-3:3、0-3:2`。这约束了各类队伍数量，但不构成某支队单格命中率的上限：例如 `6/16` 是该类的全队平均占比，不是晋级格命中率必须小于 37.5%。
 
@@ -345,8 +345,8 @@ python scripts/series_probability.py FURIA Falcons --maps Ancient,Dust2,Mirage -
 python scripts/major_sim.py --init
 
 python scripts/major_sim.py --stage data/major/singapore2026/stage1.txt --sims 400000 --threshold 5,6
-python scripts/major_sim.py --stage data/major/singapore2026/stage3.txt --all-bo3
-python scripts/major_sim.py --major data/major/singapore2026/stage1.txt data/major/singapore2026/stage2.txt data/major/singapore2026/stage3.txt --all-bo3
+python scripts/major_sim.py --stage data/major/singapore2026/stage3.txt
+python scripts/major_sim.py --major data/major/singapore2026/stage1.txt data/major/singapore2026/stage2.txt data/major/singapore2026/stage3.txt
 ```
 
 | 参数 | 含义 |
@@ -355,8 +355,8 @@ python scripts/major_sim.py --major data/major/singapore2026/stage1.txt data/maj
 | `--major S1 S2 S3` | 三阶段串联及季后赛 |
 | `--sims` | 每阶段模拟次数，默认 120000 |
 | `--threshold` | 默认 5；可写 `5,6`，对每个目标分别搜索 |
-| `--all-bo3` | 单阶段作用于当前阶段；整届仅作用于 Stage 3 |
-| `--as-of` | 预测日期，默认 2026-11-24，须晚于训练截止日 |
+| `--all-bo3` | 单阶段强制全 BO3；标准 Stage 3 文件和整届第三阶段默认已为全 BO3 |
+| `--as-of` | 报告日期标记，默认 2026-11-24，不限制数据日期 |
 | `--engine` / `--rail` | 默认双榜分档 `tier` / `0.15`；`points` 为双榜 `log1p` 分差 |
 | `--seed` | 默认 20261124 |
 | `--out` | 指定输出目录 |
@@ -435,7 +435,7 @@ python scripts/evaluate.py --compare-history reports/evaluation/match_count_comp
 
 变化包含地图历史、训练权重和 BP 统计中全部日历因素移除，不能只归因于 margin 半衰期。三折与末段地图 LogLoss 均略差。未根据结果调整 10/30/500 场等常数。BP 缺少真实 veto 回测，其变化不体现在逐图指标中。完整报告见 `reports/evaluation/match_count_comparison.json` 和同目录 `.md`。
 
-日期间隔不变性检查保持顺序与同日分组不变，将日期拉开数年，特征、拟合结果及 BP profile 仍相同；没有新比赛时，预测日后移也不改变结果。输入截止日期和排名快照检查仍保留。
+日期间隔不变性检查保持顺序与同日分组不变，将日期拉开数年，特征、拟合结果及 BP profile 仍相同；没有新比赛时，预测日后移也不改变结果。正式预测日期限制已移除，历史评估的顺序与防泄漏检查仍保留。
 
 ### 8.5 历史日期衰减方法对照
 

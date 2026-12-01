@@ -31,7 +31,7 @@ python scripts/series_probability.py FURIA Falcons --maps Ancient,Dust2,Mirage -
 
 积分引擎只有两种：默认 `--engine tier` 将 HLTV、Valve 各自分档；`--engine points` 将两榜都转换为 `log(1+积分)` 后求差。两队预测、Major 模拟和评估使用相同定义。
 
-预测日期必须晚于比赛数据截止日。示例日期适用于当前截止到 2026-11-17 的本地数据；更新数据后请相应调整。
+`--date` / `--as-of` 仅标记报告日期，不限制预测运行。正式预测始终使用全部已加载赛果与当前积分快照；填写过去日期不代表历史回测。历史特征和评估仍按比赛顺序排除未来赛果。
 
 ## Major 瑞士轮与竞猜
 
@@ -50,16 +50,16 @@ python scripts/major_sim.py --stage data/major/singapore2026/stage1.txt --sims 4
 Stage 3 全 BO3：
 
 ```powershell
-python scripts/major_sim.py --stage data/major/singapore2026/stage3.txt --all-bo3
+python scripts/major_sim.py --stage data/major/singapore2026/stage3.txt
 ```
 
 Stage 2/3 单阶段预测前，须把实际参赛队及种子顺序补齐为 16 行。需要提前模拟整届时：
 
 ```powershell
-python scripts/major_sim.py --major data/major/singapore2026/stage1.txt data/major/singapore2026/stage2.txt data/major/singapore2026/stage3.txt --all-bo3
+python scripts/major_sim.py --major data/major/singapore2026/stage1.txt data/major/singapore2026/stage2.txt data/major/singapore2026/stage3.txt
 ```
 
-整届模式允许 Stage 2/3 只填 8 支直邀队，其余由上一阶段的模拟结果补齐。`--all-bo3` 在整届模式下只作用于 Stage 3；不加时，三个阶段都采用晋级/淘汰战 BO3、其余 BO1 的默认模式。
+整届模式允许 Stage 2/3 只填 8 支直邀队，其余由上一阶段的模拟结果补齐。Stage 3 默认全部 BO3，Stage 1/2 默认晋级/淘汰战 BO3、其余 BO1。单阶段根据 `stage3.txt`（也支持 `stage_3.txt`、`stage-3.txt`）识别第三阶段；其他文件名可加 `--all-bo3`。
 
 单阶段结果默认在 `reports/major/<种子表名>/`；整届结果默认在 `reports/major/singapore2026/`。
 

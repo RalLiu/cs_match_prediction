@@ -9,7 +9,7 @@ from functools import lru_cache
 import argparse,csv,hashlib,itertools,json,math,re
 import numpy as np
 from scipy.special import expit
-from features import build_training_features,predict_features
+from features import build_training_features,predict_features,prediction_cutoff
 from data_io import load_maps,load_rankings,key
 from history_weights import MAP_HALF_LIFE_MATCHES
 from series_probability import (RAIL,RATING_PROVIDERS,STRENGTH_VERSION,TIER_SLOPE,TIER_WIDTH,
@@ -184,7 +184,6 @@ def summarize_paths(paths,map_probs,top):
         selected_map_probability=dict(selected),actually_played_probability=dict(played),
         first_ban_probability_a=dict(firstban[0]),first_ban_probability_b=dict(firstban[1]))
 
-SNAPSHOT_DATE='2026-11-18'  # 两张积分榜快照中较晚者；早于此日期无法从当期快照预测
 
 def prepare(a,b,as_of,config,engine='tier',tier_width=TIER_WIDTH,tier_slope=TIER_SLOPE):
     """逐图胜率 = 3特征强度模型；state/profile 由当前CSV现场重建，不读工件。"""
@@ -194,8 +193,7 @@ def prepare(a,b,as_of,config,engine='tier',tier_width=TIER_WIDTH,tier_slope=TIER
     rows,model=build_training_features(observations,rankings,medians,engine=engine,
         tier_width=tier_width,tier_slope=tier_slope)
     model.update(names=names,trained_through=rows[-1]['date'])
-    if as_of<=model['trained_through'] or as_of<SNAPSHOT_DATE:
-        raise ValueError(f"预测日期需晚于数据截止日{model['trained_through']}且不早于积分快照{SNAPSHOT_DATE}")
+    feature_as_of=prediction_cutoff(rows)
     known={m for s in model['state'].values() for m in s['maps']}
     if not set(config['maps'])<=known:raise ValueError('地图池包含数据中未出现的地图')
     tiers,fallback=build_tiers(rankings,medians,tier_width,tier_slope)
@@ -206,10 +204,10 @@ def prepare(a,b,as_of,config,engine='tier',tier_width=TIER_WIDTH,tier_slope=TIER
     rank_values=ratings(dict(a=a,b=b)) if ratings else None
     map_probs={}
     for m in config['maps']:
-        x,av,A,B=predict_features(model,a,b,m,as_of)
+        x,av,A,B=predict_features(model,a,b,m,feature_as_of)
         raw_p=float(expit(strength_row(x,rank_values)@np.array(w)-c*av))
         map_probs[m]=float(min(max(raw_p,RAIL),1-RAIL))
-    profiles=build_profiles(a,b,as_of,model,rows,config['maps'])
+    profiles=build_profiles(a,b,feature_as_of,model,rows,config['maps'])
     provenance=dict(engine=engine,strength_version=STRENGTH_VERSION,margin_method=model['margin_method'],
         strength=dict(weights=dict(zip(['hltv','valve','margin'],w)),avoidance_c=c,rail=RAIL,
                       tier=dict(width=tier_width,slope=tier_slope) if engine=='tier' else None,
@@ -235,7 +233,7 @@ def map_set_range(map_probs,pool,fmt):
 def main():
     parser=argparse.ArgumentParser(description='BP偏好情景＋强度模型整场胜率，BO1/BO3/BO5均默认先手未知')
     parser.add_argument('team_a');parser.add_argument('team_b');parser.add_argument('--format',choices=['BO1','BO3','BO5','both','all'],default='both',help='both保留BO1/BO3；all计算三种')
-    parser.add_argument('--date',default='2026-11-18');parser.add_argument('--top',type=int,default=10)
+    parser.add_argument('--date',default='2026-11-18',help='报告日期标记；预测始终使用全部已加载数据');parser.add_argument('--top',type=int,default=10)
     parser.add_argument('--config',default=str(ROOT/'configs/bp_rules.json'))
     parser.add_argument('--out',default='',help='输出根目录，默认 reports/bp（用于对照实验时写临时目录）')
     parser.add_argument('--engine',choices=['tier','points'],default='tier',help='tier=两榜均分档（默认）；points=两榜均取 log1p 分差')

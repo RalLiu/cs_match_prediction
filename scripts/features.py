@@ -1,11 +1,17 @@
 """赛前状态与特征：HLTV、Valve 均使用 log1p 分差作为基础积分特征。"""
 from collections import defaultdict,Counter
+from datetime import date,timedelta
 import numpy as np
 from scipy.special import expit
 from map_preference_features import preference
 from history_weights import batch_decay
 from rating_features import RankingDifficulty, TIER_WIDTH, TIER_SLOPE
 FEATURES=['hltv','valve','elo','hltv_missing','valve_missing','dynamic_map','round_margin','counterpick_proxy']
+
+
+def prediction_cutoff(rows):
+    """正式预测读取全部已加载赛果；报告日期不作为历史截断条件。"""
+    return (date.fromisoformat(max(r['date'] for r in rows))+timedelta(days=1)).isoformat()
 
 def avoidance(info):
     # 有活动却不打目标图。方向人为约束为不利，但不添加虚构败场。
